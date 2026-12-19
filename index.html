@@ -346,7 +346,7 @@ html.prelock #lock,html.cloak #lock{display:flex}
       <h2>Хранение</h2>
       <p class="muted" id="storeState" style="margin-top:0"></p>
       <button class="btn danger small" id="wipe">Удалить все записи</button>
-      <div class="set-row" style="margin-top:10px"><div>Версия приложения<small>19.11.2026 (20)</small></div><button class="btn ghost small" id="updBtn">Обновить</button></div>
+      <div class="set-row" style="margin-top:10px"><div>Версия приложения<small>19.12.2026 (21)</small></div><button class="btn ghost small" id="updBtn">Обновить</button></div>
       <p class="muted" style="margin:6px 0 0">«Обновить» загружает свежую версию с сервера. Записи при этом не затрагиваются.</p>
     </div>
   </section>
@@ -826,8 +826,17 @@ function saveToDownloads(name,blob){
 async function saveWithPicker(name,blob,isCsv){
   // системное окно выбора папки и имени файла (Chrome на Android и ПК)
   const h=await window.showSaveFilePicker({suggestedName:name,types:[isCsv?{description:'Таблица CSV',accept:{'text/csv':['.csv']}}:{description:'Резервная копия',accept:{'application/json':['.json']}}]});
-  const w=await h.createWritable();await w.write(blob);await w.close();toast('Файл сохранён');
+  // запись с проверкой: на части телефонов файл создаётся, а данные в него не записываются
+  try{
+    const w=await h.createWritable();await w.write(await blob.text());await w.close();
+    const f=await h.getFile();if(!f||f.size<blob.size*0.9)throw new Error('short');
+    toast('Файл сохранён: '+fmtSize(f.size));
+  }catch(e){
+    try{h.remove&&await h.remove()}catch(_){}
+    e.pickerFailed=true;throw e;
+  }
 }
+const fmtSize=n=>n>=1048576?(n/1048576).toFixed(1).replace('.',',')+' МБ':Math.max(1,Math.round(n/1024))+' КБ';
 function shareFiles(name,text,isCsv){
   // Android пропускает в «Поделиться» не все типы файлов: JSON отправляем как текстовый файл
   const variants=isCsv?[[name,'text/csv'],[name,'text/plain']]:[[name,'application/json'],[name.replace(/\.json$/,'.json.txt'),'text/plain']];
@@ -844,8 +853,10 @@ function download(name,text){
    <div class="btns" style="margin-top:14px"><button class="btn ghost" id="dSave" style="flex:1">Сохранить</button><button class="btn" id="dShare" style="flex:1" ${shareFile?'':'disabled'}>Отправить</button></div>
    ${shareFile?'':'<p class="muted" style="margin-bottom:0">Отправка недоступна в этом браузере. Сохраните файл и отправьте его из «Загрузок».</p>'}`);
   $('#dSave').onclick=async()=>{closeSheet();
-    if(canPick){try{await saveWithPicker(name,blob,isCsv);return}catch(e){if(e&&e.name==='AbortError')return}}
-    if(!saveToDownloads(name,blob))toast('Не удалось сохранить файл')};
+    let failed=false;
+    if(canPick){try{await saveWithPicker(name,blob,isCsv);return}catch(e){if(e&&e.name==='AbortError')return;failed=!!(e&&e.pickerFailed)}}
+    if(!saveToDownloads(name,blob)){toast('Не удалось сохранить файл');return}
+    if(failed)sheet(`<h2>Файл сохранён в «Загрузки»</h2><p class="muted">Телефон не дал записать файл в выбранную папку. Копия ${fmtSize(blob.size)} сохранена в папку «Загрузки». Если в выбранной папке остался пустой файл с таким же именем, его можно удалить.</p><button class="btn wide" onclick="closeSheet()">Понятно</button>`)};
   $('#dShare').onclick=()=>{if(!shareFile)return;
     // share вызывается прямо в обработчике нажатия, иначе Android его блокирует
     navigator.share({files:[shareFile],title:name}).then(()=>closeSheet()).catch(e=>{closeSheet();if(e&&e.name==='AbortError')return;
